@@ -1,0 +1,8 @@
+---
+description: Mandatory SAL (Symbol-Addressed Language) context — zero files, SalStore v1, complete-word camelCase syntax, portable zero-GC types, keep docs/reference/CHEATSHEET.md up to date
+globs: "**/*"
+alwaysApply: true
+---
+
+# SAL Agent Context
+Read and follow [AGENTS.md](../../AGENTS.md) before making any changes.

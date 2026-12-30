@@ -1,0 +1,15 @@
+[package]
+name = "sal-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sal-emit.workspace = true
+sal-mir.workspace = true
+sal-native.workspace = true
+
+[dev-dependencies]
+sal-burnin = { path = "../sal-burnin" }
+sal-core.workspace = true

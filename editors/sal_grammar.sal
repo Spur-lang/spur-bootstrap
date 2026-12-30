@@ -1,0 +1,449 @@
+use stdlib::json
+use stdlib::text as text
+use stdlib::fs as fs
+use stdlib::os as os
+
+private record StringField
+  key: String
+  value: String
+end
+
+private record TokenRule
+  scopeName: String
+  pattern: String
+end
+
+private record CaptureEntry
+  group: String
+  scopeName: String
+end
+
+private record CaptureRule
+  pattern: String
+  firstScope: String
+  secondScope: String
+end
+
+private record ScopedBlock
+  scopeName: Option<String>
+  beginPattern: String
+  endPattern: String
+  beginCapture: Option<CaptureEntry>
+  endCapture: Option<CaptureEntry>
+  patternsId: Int
+end
+
+private function wordPattern(wordList: String) returns String effects [alloc]
+do
+  let joined = text::replace(wordList, ",", "|")
+  return "\\b(" + joined + ")\\b"
+end
+
+private function setField(edit document: JsonDoc, objectId: Int, field: StringField)
+  effects [alloc]
+do
+  let valueId = document.addString(field.value)
+  document.objectSet(objectId, ObjectEntry(key: field.key, valueId: valueId))
+end
+
+private function buildTokenRule(edit document: JsonDoc, rule: TokenRule) returns Int
+  effects [alloc]
+do
+  let objectId = document.addObject()
+  document.setField(objectId, StringField(key: "name", value: rule.scopeName))
+  document.setField(objectId, StringField(key: "match", value: rule.pattern))
+  return objectId
+end
+
+private function pushTokenRule(edit document: JsonDoc, arrayId: Int, rule: TokenRule)
+  effects [alloc]
+do
+  let ruleId = document.buildTokenRule(rule)
+  document.arrayPush(arrayId, ruleId)
+end
+
+private function pushInclude(edit document: JsonDoc, arrayId: Int, target: String) effects [alloc]
+do
+  let objectId = document.addObject()
+  document.setField(objectId, StringField(key: "include", value: target))
+  document.arrayPush(arrayId, objectId)
+end
+
+private function addCapture(edit document: JsonDoc, capturesId: Int, capture: CaptureEntry)
+  effects [alloc]
+do
+  let entryId = document.addObject()
+  document.setField(entryId, StringField(key: "name", value: capture.scopeName))
+  document.objectSet(capturesId, ObjectEntry(key: capture.group, valueId: entryId))
+end
+
+private function pushCaptureRule(edit document: JsonDoc, arrayId: Int, rule: CaptureRule)
+  effects [alloc]
+do
+  let objectId = document.addObject()
+  let capturesId = document.addObject()
+  document.addCapture(capturesId, CaptureEntry(group: "1", scopeName: rule.firstScope))
+  document.addCapture(capturesId, CaptureEntry(group: "2", scopeName: rule.secondScope))
+  document.setField(objectId, StringField(key: "match", value: rule.pattern))
+  document.objectSet(objectId, ObjectEntry(key: "captures", valueId: capturesId))
+  document.arrayPush(arrayId, objectId)
+end
+
+private function buildScopedBlock(edit document: JsonDoc, block: ScopedBlock) returns Int
+  effects [alloc]
+do
+  let objectId = document.addObject()
+  match block.scopeName
+    case Some(name)
+      document.setField(objectId, StringField(key: "name", value: name))
+    case None
+  end
+  document.setField(objectId, StringField(key: "begin", value: block.beginPattern))
+  match block.beginCapture
+    case Some(capture)
+      let beginCapturesId = document.addObject()
+      document.addCapture(beginCapturesId, capture)
+      document.objectSet(objectId, ObjectEntry(key: "beginCaptures", valueId: beginCapturesId))
+    case None
+  end
+  document.setField(objectId, StringField(key: "end", value: block.endPattern))
+  match block.endCapture
+    case Some(capture)
+      let endCapturesId = document.addObject()
+      document.addCapture(endCapturesId, capture)
+      document.objectSet(objectId, ObjectEntry(key: "endCaptures", valueId: endCapturesId))
+    case None
+  end
+  document.objectSet(objectId, ObjectEntry(key: "patterns", valueId: block.patternsId))
+  return objectId
+end
+
+private function wrapPatterns(edit document: JsonDoc, patternsId: Int) returns Int effects [alloc]
+do
+  let objectId = document.addObject()
+  document.objectSet(objectId, ObjectEntry(key: "patterns", valueId: patternsId))
+  return objectId
+end
+
+private function buildComments(edit document: JsonDoc) returns Int effects [alloc]
+do
+  return document.buildTokenRule(TokenRule(scopeName: "comment.line.double-dash.sal", pattern: "--.*$"))
+end
+
+private function buildInterpolatedString(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let expressionPatternsId = document.addArray()
+  document.pushInclude(expressionPatternsId, "$self")
+  let interpolationBlockId = document.buildScopedBlock(ScopedBlock(
+    scopeName: Some("meta.embedded.expression.sal"),
+    beginPattern: "\\{",
+    endPattern: "\\}",
+    beginCapture: Some(CaptureEntry(group: "0", scopeName: "punctuation.section.interpolation.begin.sal")),
+    endCapture: Some(CaptureEntry(group: "0", scopeName: "punctuation.section.interpolation.end.sal")),
+    patternsId: expressionPatternsId,
+  ))
+  let innerPatternsId = document.addArray()
+  let escapePattern = "\\{\\{|\\}\\}|\\\\[\"\\\\ntr]"
+  document.pushTokenRule(innerPatternsId, TokenRule(scopeName: "constant.character.escape.sal", pattern: escapePattern))
+  document.arrayPush(innerPatternsId, interpolationBlockId)
+  return document.buildScopedBlock(ScopedBlock(
+    scopeName: Some("string.interpolated.sal"),
+    beginPattern: "\\$\"",
+    endPattern: "\"",
+    beginCapture: Some(CaptureEntry(group: "0", scopeName: "punctuation.definition.string.begin.sal")),
+    endCapture: Some(CaptureEntry(group: "0", scopeName: "punctuation.definition.string.end.sal")),
+    patternsId: innerPatternsId,
+  ))
+end
+
+private function buildPlainString(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let innerPatternsId = document.addArray()
+  let escapePattern = "\\\\[\"\\\\ntr]"
+  document.pushTokenRule(innerPatternsId, TokenRule(scopeName: "constant.character.escape.sal", pattern: escapePattern))
+  return document.buildScopedBlock(ScopedBlock(
+    scopeName: Some("string.quoted.double.sal"),
+    beginPattern: "\"",
+    endPattern: "\"",
+    beginCapture: None,
+    endCapture: None,
+    patternsId: innerPatternsId,
+  ))
+end
+
+private function buildImports(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let rulesId = document.addArray()
+  document.pushCaptureRule(rulesId, CaptureRule(
+    pattern: "\\b(use|namespace)(?:\\s+([A-Za-z_][A-Za-z0-9_.:]*))?",
+    firstScope: "keyword.control.import.sal",
+    secondScope: "entity.name.namespace.sal",
+  ))
+  let qualifierPattern = "\\b[a-z_][A-Za-z0-9_]*(?=::)"
+  document.pushTokenRule(rulesId, TokenRule(scopeName: "entity.name.namespace.sal", pattern: qualifierPattern))
+  return document.wrapPatterns(rulesId)
+end
+
+private function buildDeclarations(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let rulesId = document.addArray()
+  document.pushCaptureRule(rulesId, CaptureRule(
+    pattern: "\\b(function|law)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+    firstScope: "storage.type.declaration.sal",
+    secondScope: "entity.name.function.sal",
+  ))
+  document.pushCaptureRule(rulesId, CaptureRule(
+    pattern: "\\b(record|choice|unit)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+    firstScope: "storage.type.declaration.sal",
+    secondScope: "entity.name.type.sal",
+  ))
+  let declarationWords = "function,extern,record,choice,unit,test,law,private,public,const"
+  let declarationPattern = wordPattern(declarationWords)
+  document.pushTokenRule(rulesId, TokenRule(scopeName: "storage.type.declaration.sal", pattern: declarationPattern))
+  return document.wrapPatterns(rulesId)
+end
+
+private function pushBindings(edit document: JsonDoc, arrayId: Int) effects [alloc]
+do
+  document.pushCaptureRule(arrayId, CaptureRule(
+    pattern: "\\b(let)(?:\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+    firstScope: "storage.type.binding.immutable.sal",
+    secondScope: "variable.other.constant.sal",
+  ))
+  document.pushCaptureRule(arrayId, CaptureRule(
+    pattern: "\\b(var)(?:\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+    firstScope: "storage.type.binding.mutable.sal",
+    secondScope: "variable.other.readwrite.sal",
+  ))
+end
+
+private function buildContracts(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let rulesId = document.addArray()
+  let effectPatternsId = document.addArray()
+  let effectPattern = wordPattern("alloc,io,log,net,hw,ffi")
+  document.pushTokenRule(effectPatternsId, TokenRule(scopeName: "support.constant.effect.sal", pattern: effectPattern))
+  let effectsBlockId = document.buildScopedBlock(ScopedBlock(
+    scopeName: None,
+    beginPattern: "\\b(effects)\\s*\\[",
+    endPattern: "\\]",
+    beginCapture: Some(CaptureEntry(group: "1", scopeName: "keyword.other.contract.sal")),
+    endCapture: None,
+    patternsId: effectPatternsId,
+  ))
+  document.arrayPush(rulesId, effectsBlockId)
+
+  let clauseWords = "requires,ensures,invariant,decreases,effects,none,forall,exists,old,result,implies,proof"
+  let clausePattern = wordPattern(clauseWords)
+  document.pushTokenRule(rulesId, TokenRule(scopeName: "keyword.other.contract.sal", pattern: clausePattern))
+  return document.wrapPatterns(rulesId)
+end
+
+private function buildOwnership(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let pattern = wordPattern("must,edit,read,take,Secret,Own")
+  return document.buildTokenRule(TokenRule(scopeName: "storage.modifier.ownership.sal", pattern: pattern))
+end
+
+private function buildKeywords(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let controlWords = "do,end,if,else,match,case,while,for,in,return,break,continue,defer,try,returns,as,and,or,not"
+  let pattern = wordPattern(controlWords)
+  return document.buildTokenRule(TokenRule(scopeName: "keyword.control.sal", pattern: pattern))
+end
+
+private function buildTypes(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let rulesId = document.addArray()
+  let scalars = "Int,Int8,Int16,Int32,Int64,Int128,UInt8,UInt16,UInt32,UInt64,UInt128,Float,Float32,Float64,Decimal,Bool,String,Bytes,Unit,Void"
+  let containers = "Option,Result,List,Map,Set,Queue,Pool,Id,Array,Slice,StrSlice,Fn,FnOnce"
+  let builtinPattern = wordPattern(scalars + "," + containers)
+  document.pushTokenRule(rulesId, TokenRule(scopeName: "support.type.sal", pattern: builtinPattern))
+  let namedPattern = "\\b[A-Z][A-Za-z0-9_]*\\b"
+  document.pushTokenRule(rulesId, TokenRule(scopeName: "entity.name.type.sal", pattern: namedPattern))
+  return document.wrapPatterns(rulesId)
+end
+
+private function buildConstants(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let pattern = wordPattern("true,false,None,Some,Ok,Err")
+  return document.buildTokenRule(TokenRule(scopeName: "constant.language.sal", pattern: pattern))
+end
+
+private function buildNumbers(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let pattern = "\\b(?:0[xX][0-9a-fA-F][0-9a-fA-F_]*|0[bB][01][01_]*|[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9_]+)?)?)\\b"
+  return document.buildTokenRule(TokenRule(scopeName: "constant.numeric.sal", pattern: pattern))
+end
+
+private function buildOperators(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let pattern = "=>|==|!=|<=|>=|\\.\\.|::|<<|>>|[=<>+\\-*/%&|^~]"
+  return document.buildTokenRule(TokenRule(scopeName: "keyword.operator.sal", pattern: pattern))
+end
+
+private function buildProperties(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let pattern = "(?<=\\.)[a-z_][A-Za-z0-9_]*\\b(?!\\s*\\(|<[A-Z])|\\b[a-z_][A-Za-z0-9_]*(?=\\s*:(?!:))"
+  return document.buildTokenRule(TokenRule(scopeName: "variable.other.property.sal", pattern: pattern))
+end
+
+private function buildCalls(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let pattern = "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\(|<[A-Z])"
+  return document.buildTokenRule(TokenRule(scopeName: "entity.name.function.call.sal", pattern: pattern))
+end
+
+private function buildRepository(edit document: JsonDoc) returns Int effects [alloc]
+do
+  let repositoryId = document.addObject()
+  let commentsId = document.buildComments()
+  document.objectSet(repositoryId, ObjectEntry(key: "comments", valueId: commentsId))
+  let importsId = document.buildImports()
+  document.objectSet(repositoryId, ObjectEntry(key: "imports", valueId: importsId))
+  let declarationsId = document.buildDeclarations()
+  document.objectSet(repositoryId, ObjectEntry(key: "declarations", valueId: declarationsId))
+  let contractsId = document.buildContracts()
+  document.objectSet(repositoryId, ObjectEntry(key: "contracts", valueId: contractsId))
+  let ownershipId = document.buildOwnership()
+  document.objectSet(repositoryId, ObjectEntry(key: "ownership", valueId: ownershipId))
+  let keywordsId = document.buildKeywords()
+  document.objectSet(repositoryId, ObjectEntry(key: "keywords", valueId: keywordsId))
+  let constantsId = document.buildConstants()
+  document.objectSet(repositoryId, ObjectEntry(key: "constants", valueId: constantsId))
+  let typesId = document.buildTypes()
+  document.objectSet(repositoryId, ObjectEntry(key: "types", valueId: typesId))
+  let propertiesId = document.buildProperties()
+  document.objectSet(repositoryId, ObjectEntry(key: "properties", valueId: propertiesId))
+  let callsId = document.buildCalls()
+  document.objectSet(repositoryId, ObjectEntry(key: "calls", valueId: callsId))
+  return repositoryId
+end
+
+private function buildGrammarDocument() returns JsonDoc effects [alloc]
+do
+  var document = docNew()
+  let rootId = document.addObject()
+  let schemaUrl = "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json"
+  document.setField(rootId, StringField(key: "$schema", value: schemaUrl))
+  document.setField(rootId, StringField(key: "name", value: "SAL"))
+  document.setField(rootId, StringField(key: "scopeName", value: "source.sal"))
+
+  let fileTypesId = document.addArray()
+  let salExtensionId = document.addString("sal")
+  document.arrayPush(fileTypesId, salExtensionId)
+  document.objectSet(rootId, ObjectEntry(key: "fileTypes", valueId: fileTypesId))
+
+  let patternsId = document.addArray()
+  document.pushInclude(patternsId, "#comments")
+  let interpolatedStringId = document.buildInterpolatedString()
+  document.arrayPush(patternsId, interpolatedStringId)
+  let plainStringId = document.buildPlainString()
+  document.arrayPush(patternsId, plainStringId)
+  for target in ["#imports", "#declarations"]
+    document.pushInclude(patternsId, target)
+  end
+  document.pushBindings(patternsId)
+  for target in ["#contracts", "#ownership", "#keywords", "#constants", "#types"]
+    document.pushInclude(patternsId, target)
+  end
+  let numbersId = document.buildNumbers()
+  document.arrayPush(patternsId, numbersId)
+  let operatorsId = document.buildOperators()
+  document.arrayPush(patternsId, operatorsId)
+  for target in ["#properties", "#calls"]
+    document.pushInclude(patternsId, target)
+  end
+
+  document.objectSet(rootId, ObjectEntry(key: "patterns", valueId: patternsId))
+  let repositoryId = document.buildRepository()
+  document.objectSet(rootId, ObjectEntry(key: "repository", valueId: repositoryId))
+  document.setRoot(rootId)
+  return document
+end
+
+function generateGrammarJson() returns String effects [alloc]
+do
+  var document = buildGrammarDocument()
+  let pretty = document.stringifyPretty(2)
+  docDrop(take document)
+  return pretty + "\n"
+end
+
+function writeGrammarFile(outputPath: String) returns Result<Unit, fs::FsError>
+  effects [alloc, io]
+do
+  let grammarJson = generateGrammarJson()
+  return fs::writeTextAtomic(outputPath, grammarJson)
+end
+
+function writeDefaultGrammar() returns Int effects [alloc, io]
+do
+  let outputPath = match os::envVar("SAL_GRAMMAR_OUT")
+    case Some(configuredPath)
+      if text::isEmpty(configuredPath)
+        "editors/vscode/syntaxes/sal.tmLanguage.json"
+      else
+        configuredPath
+      end
+    case None
+      "editors/vscode/syntaxes/sal.tmLanguage.json"
+  end
+  return match writeGrammarFile(outputPath)
+    case Ok(_)
+      0
+    case Err(_)
+      1
+  end
+end
+
+test "generated grammar JSON round-trips through stdlib::json::parse" effects [alloc]
+do
+  let grammarJson = generateGrammarJson()
+  assert(text::startsWith(grammarJson, "{"))
+  assert(text::endsWith(grammarJson, "}\n"))
+  for scope in ["keyword.control.import.sal", "entity.name.namespace.sal", "storage.type.declaration.sal", "storage.type.binding.immutable.sal", "variable.other.constant.sal", "storage.type.binding.mutable.sal", "variable.other.readwrite.sal", "variable.other.property.sal", "storage.modifier.ownership.sal", "keyword.other.contract.sal", "support.constant.effect.sal", "string.interpolated.sal", "meta.embedded.expression.sal"]
+    assert(text::contains(grammarJson, scope))
+  end
+
+  match parse(grammarJson)
+    case Ok(document)
+      let rootId = document.root()
+      let scopeId = document.objectGet(rootId, "scopeName").unwrapOr(-1)
+      let nameId = document.objectGet(rootId, "name").unwrapOr(-1)
+      let fileTypesId = document.objectGet(rootId, "fileTypes").unwrapOr(-1)
+      let patternsId = document.objectGet(rootId, "patterns").unwrapOr(-1)
+      let repositoryId = document.objectGet(rootId, "repository").unwrapOr(-1)
+      assertEq(document.asString(scopeId), Some("source.sal"))
+      assertEq(document.asString(nameId), Some("SAL"))
+      assertEq(document.arrayLen(fileTypesId), Some(1))
+      let firstFileTypeId = document.arrayGet(fileTypesId, 0).unwrapOr(-1)
+      assertEq(document.asString(firstFileTypeId), Some("sal"))
+      assertEq(document.arrayLen(patternsId), Some(16))
+      assertEq(document.objectLen(repositoryId), Some(10))
+      for section in ["imports", "declarations", "contracts", "ownership", "properties"]
+        assert(document.objectGet(repositoryId, section).isSome())
+      end
+      docDrop(take document)
+    case Err(_)
+      assert(false)
+  end
+end
+
+test "writeGrammarFile writes atomically and round-trips through stdlib::fs" effects [alloc, io]
+do
+  match fs::tempDir()
+    case Ok(tempDirectory)
+      let outputPath = tempDirectory + "/sal_tm_grammar_test.json"
+      assert(writeGrammarFile(outputPath).isOk())
+      match fs::readText(outputPath)
+        case Ok(diskText)
+          assert(diskText.equals(generateGrammarJson()))
+        case Err(_)
+          assert(false)
+      end
+      let _ = fs::removeFile(outputPath)
+    case Err(_)
+      assert(false)
+  end
+end

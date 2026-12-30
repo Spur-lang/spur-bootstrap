@@ -1,0 +1,111 @@
+unit Cents: Int
+
+record Account
+  balance: Cents
+  txCount: Int
+end
+
+record Ledger
+  checking: Int
+  savings: Int
+  fees: Int
+end
+
+function sweepAccounts(edit from: Ledger, edit to: Ledger, rounds: Int) returns Int
+  requires rounds >= 0 and rounds <= 100000000
+  requires from.checking >= 0 and from.checking <= 1000000000000
+  requires to.checking >= 0 and to.checking <= 1000000000000
+  requires from.fees >= 0 and from.fees <= 1000000000000
+do
+  for i in 0..rounds
+    let amt = (i & 15) + 1
+    from.checking = from.checking + amt
+    to.checking = to.checking + amt
+    from.fees = from.fees + 1
+  end
+  return from.checking + to.checking + from.fees
+end
+
+function authzCheck(role: Int, resource: Int, amount: Int, limit: Int) returns Int
+  requires role >= 0 and role < 16
+  requires resource >= 0 and resource < 16
+  requires amount >= 0 and amount <= 1000000000
+  requires limit >= 0 and limit <= 1000000000
+do
+  let mask = role * 17 + resource * 31 & 15
+  if mask == 0
+    return 0
+  end
+  if amount > limit
+    return 0
+  end
+  return 1
+end
+
+function benchAuthz(rounds: Int) returns Int
+  requires rounds >= 0 and rounds <= 200000000
+do
+  var allowed = 0
+  for i in 0..rounds
+    let role = i & 15
+    let resource = i >> 4 & 15
+    let amount = (i & 1023) * 100
+    let limit = 50000 + (i & 7) * 10000
+    allowed = allowed + authzCheck(role, resource, amount, limit)
+  end
+  return allowed
+end
+
+function benchBuckets(rounds: Int, buckets: Int) returns Int
+  requires rounds >= 0 and rounds <= 100000000
+  requires buckets > 0 and buckets <= 64
+do
+  var counts: Array<Int, 64> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  for i in 0..rounds
+    let bucket = i % buckets
+    arraySet(edit counts, bucket, arrayGet(counts, bucket) + 1)
+  end
+  var total = 0
+  for j in 0..64
+    total = total + arrayGet(counts, j)
+  end
+  return total
+end
+
+function benchDivSum(rounds: Int, divisor: Int) returns Int
+  requires rounds >= 0 and rounds <= 100000000
+  requires divisor > 0 and divisor <= 1000
+do
+  var acc = 0
+  for i in 0..rounds
+    let quotient = (i + 1000) / divisor
+    acc = acc + quotient & 2147483647
+  end
+  return acc
+end
+
+function ledgerStep(edit account: Account, delta: Cents) returns Cents
+  requires delta >= 0 Cents and delta <= 1000 Cents
+  requires account.balance >= 0 Cents and account.balance <= 1000000000000 Cents
+  requires account.txCount >= 0 and account.txCount <= 200000000
+do
+  let next = account.balance + delta
+  account.balance = if next > 1000000000 Cents
+    next - 1000000000 Cents
+  else
+    next
+  end
+  account.txCount = account.txCount + 1
+  return account.balance
+end
+
+function benchLedger(rounds: Int) returns Int
+  requires rounds >= 0 and rounds <= 100000000
+do
+  var account = Account(balance: 0 Cents, txCount: 0)
+  for i in 0..rounds
+    let delta = ((i & 255) + 1) Cents
+    let _ = ledgerStep(edit account, delta)
+  end
+  return account.balance as Int + account.txCount
+end
