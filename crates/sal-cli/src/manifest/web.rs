@@ -178,7 +178,7 @@ fn parse_shader(name: &str, val: &Value, origin: &str) -> Result<WebShader, Stri
     }
     let entry = obj.get("entry").and_then(Value::as_str).ok_or_else(|| format!("{ctx} missing string field `entry`"))?.to_owned();
     validate_relative_path(&entry, &format!("{ctx}.entry"))?;
-    if Path::new(&entry).extension().is_none_or(|ext| ext != "sal") {
+    if !crate::source::has_source_extension(Path::new(&entry)) {
         return Err(format!("{ctx}.entry `{entry}` must be a .sal file"));
     }
     let stage = match obj.get("stage") {
@@ -204,7 +204,7 @@ fn parse_chunk(name: &str, val: &Value, origin: &str) -> Result<WebChunk, String
     }
     let source = obj.get("source").and_then(Value::as_str).ok_or_else(|| format!("{ctx} missing string field `source`"))?.to_owned();
     validate_relative_path(&source, &format!("{ctx}.source"))?;
-    if Path::new(&source).extension().is_none_or(|ext| ext != "sal") {
+    if !crate::source::has_source_extension(Path::new(&source)) {
         return Err(format!("{ctx}.source `{source}` must be a .sal file"));
     }
     let entries = super::parse::parse_string_list(obj, "entries", false, &ctx)?;

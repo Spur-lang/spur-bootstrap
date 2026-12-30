@@ -212,7 +212,7 @@ fn collect_dir_sal_files(root: &Path, out: &mut BTreeSet<PathBuf>) -> Result<(),
                     return Err(format!("{}: directory nesting exceeds {MAX_WALK_DEPTH}", child.display()));
                 }
                 pending.push((child, depth + 1));
-            } else if meta.is_file() && child.extension().is_some_and(|ext| ext == "sal") {
+            } else if meta.is_file() && crate::source::has_source_extension(&child) {
                 if out.len() >= MAX_WALK_FILES {
                     return Err(format!("{}: exceeds {MAX_WALK_FILES} .sal files", root.display()));
                 }
@@ -238,7 +238,7 @@ fn resolve_source_entries(root_dir: &Path, sources: &[String], origin: &str) -> 
         let meta = fs::symlink_metadata(&resolved).map_err(|e| format!("{origin}: `{raw}`: {e}"))?;
         if meta.is_dir() {
             collect_dir_sal_files(&resolved, &mut out)?;
-        } else if meta.is_file() && resolved.extension().is_some_and(|ext| ext == "sal") {
+        } else if meta.is_file() && crate::source::has_source_extension(&resolved) {
             if !out.insert(resolved) {
                 return Err(format!("{origin}: duplicate source path `{raw}`"));
             }
@@ -278,7 +278,7 @@ fn resolve_dep_files(dep_root: &Path, namespace: &str, visited: &mut BTreeSet<Pa
     }
     let meta = fs::symlink_metadata(dep_root).map_err(|e| format!("dependency `{namespace}`: {e}"))?;
     if meta.is_file() {
-        if dep_root.extension().is_none_or(|ext| ext != "sal") {
+        if !crate::source::has_source_extension(dep_root) {
             return Err(format!("dependency `{namespace}`: `{}` is not a .sal file", dep_root.display()));
         }
         return Ok((true, BTreeSet::from([dep_root.to_path_buf()])));

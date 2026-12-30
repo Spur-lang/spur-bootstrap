@@ -121,7 +121,7 @@ fn walk_dir(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
         let meta = fs::symlink_metadata(&path)?;
         if meta.is_dir() {
             walk_dir(&path, out)?;
-        } else if path.extension().is_some_and(|ext| ext == "sal") {
+        } else if crate::source::has_source_extension(&path) {
             out.push(path);
         }
     }

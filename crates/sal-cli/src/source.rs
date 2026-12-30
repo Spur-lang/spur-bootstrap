@@ -41,9 +41,13 @@ struct CollectedInputs {
     manifest: Option<crate::manifest::ResolvedManifest>,
 }
 
+pub(crate) fn has_source_extension(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "sal" || ext == "spur")
+}
+
 fn insert_file(files: &mut BTreeSet<PathBuf>, path: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !meta.is_file() || path.extension().is_none_or(|ext| ext != "sal") {
+    if !meta.is_file() || !has_source_extension(path) {
         return Err(format!("{}: expected a regular .sal file (no symlinks)", path.display()));
     }
     let canonical = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
@@ -132,7 +136,7 @@ fn collect_files(inputs: &[String]) -> Result<CollectedInputs, String> {
             let before = files.len();
             for entry in fs::read_dir(path).map_err(|e| format!("error reading `{input}`: {e}"))? {
                 let child = entry.map_err(|e| format!("error reading `{input}`: {e}"))?.path();
-                if child.extension().is_some_and(|ext| ext == "sal") {
+                if has_source_extension(&child) {
                     insert_file(&mut files, &child)?;
                 }
             }
@@ -346,4 +350,51 @@ pub(crate) fn load_projection(inputs: &[String]) -> Result<Loaded, ExitCode> {
         emit_diagnostics(&diags);
         ExitCode::FAILURE
     })
+}
+
+#[cfg(test)]
+mod spur_extension_tests {
+    use super::{collect_files, has_source_extension, insert_file, load};
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn accepts_sal_and_spur_extensions() -> Result<(), String> {
+        assert!(has_source_extension(Path::new("main.sal")));
+        assert!(has_source_extension(Path::new("main.spur")));
+        assert!(!has_source_extension(Path::new("main.rs")));
+        assert!(!has_source_extension(Path::new("main")));
+
+        let root = std::env::temp_dir().join(format!("sal_spur_ext_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).map_err(|e| e.to_string())?;
+        let _guard = TempDir(root.clone());
+
+        let spur_file = root.join("hello.spur");
+        fs::write(&spur_file, "function answer() returns Int\n  return 42\nend\n").map_err(|e| e.to_string())?;
+
+        let mut files = BTreeSet::new();
+        insert_file(&mut files, &spur_file)?;
+        assert_eq!(files.len(), 1);
+
+        let spur_arg = spur_file.to_str().ok_or("non-UTF-8 temp path")?.to_owned();
+        let dir_arg = root.to_str().ok_or("non-UTF-8 temp dir")?.to_owned();
+
+        let from_file = collect_files(std::slice::from_ref(&spur_arg))?;
+        let from_dir = collect_files(std::slice::from_ref(&dir_arg))?;
+        assert_eq!(from_file.files, from_dir.files);
+
+        let loaded = load(std::slice::from_ref(&spur_arg)).map_err(|d| format!("load failed: {} diagnostics", d.len()))?;
+        assert_eq!(loaded.module.items.len(), 1);
+        Ok(())
+    }
 }

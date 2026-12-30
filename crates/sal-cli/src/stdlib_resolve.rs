@@ -102,7 +102,7 @@ fn stdlib_files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
                 pending.push((path, depth + 1));
             } else if meta.is_dir() {
                 return Err(format!("stdlib `{}`: deeper than {MAX_STDLIB_DEPTH} directories", path.display()));
-            } else if meta.is_file() && path.extension().is_some_and(|ext| ext == "sal") {
+            } else if meta.is_file() && crate::source::has_source_extension(&path) {
                 files.insert(path.canonicalize().map_err(|e| format!("stdlib `{}`: {e}", path.display()))?);
                 if files.len() > MAX_STDLIB_FILES {
                     return Err(format!("stdlib `{}`: more than {MAX_STDLIB_FILES} .sal files", root.display()));
