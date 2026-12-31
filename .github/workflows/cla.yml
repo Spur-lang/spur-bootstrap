@@ -5,10 +5,10 @@
 # request, and never put pull request text into `run:` or `${{ }}` inside a script. It has no
 # checkout and no `run:` steps, uses no secrets, and reads all input through the GitHub API.
 #
-# Signatures are kept in signatures.json on the `cla-signatures` branch, never on main: main is
-# replaced from SACE, which would erase them.
+# Signatures are stored in `signatures.json` on the dedicated orphan `cla-signatures` branch
+# so CLA history stays independent of `main`, clean, and permanent.
 #
-# This file is the same in every repository. Change all copies together.
+# Keep this workflow synchronized across Spur-lang repositories.
 name: CLA
 
 on:
@@ -29,16 +29,16 @@ env:
   LEDGER_BRANCH: cla-signatures
   LEDGER_PATH: signatures.json
   # A signature in any of these public repositories counts in all of them.
-  SHARED_LEDGERS: sace-dev/sal,sace-dev/sal-selfhost,sace-dev/sace
-  # brytoncooper, brytoncoopertech
-  OWNER_IDS: "149000466,262649239"
+  SHARED_LEDGERS: Spur-lang/spur,Spur-lang/spur-bootstrap,Spur-lang/spur-packages,Spur-lang/spur-gfx,Spur-lang/spur-ui,Spur-lang/spur-ai,sace-dev/sace
+  # brytoncooper
+  OWNER_IDS: "149000466"
   # Bryton Cooper's commit addresses that are not linked to a GitHub account.
-  OWNER_EMAILS: bryton@sal-lang.org,bryton@sace.dev
+  OWNER_EMAILS: spur@brytoncooper.com,bryton@spur-lang.org
   # dependabot[bot], github-actions[bot]
   BOT_IDS: "49699333,41898282"
   # AI co-author trailers. An AI tool cannot sign; the person who submits its output does.
   AI_EMAILS: noreply@anthropic.com
-  # SACE's default author. Such commits count as the work of whoever opened the pull request.
+  # Tooling-generated default commit emails attributed to whoever opened the pull request.
   SUBMITTER_EMAILS: sace@localhost
 
 jobs:

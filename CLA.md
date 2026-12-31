@@ -2,7 +2,7 @@
 
 **Version 1.0**
 
-Thank you for contributing. This agreement covers SAL, SACE and their related projects. You sign it once.
+Thank you for contributing. This agreement covers Spur, SACE and their related projects. You sign it once.
 
 **In short** (the numbered terms below are what bind you):
 
@@ -16,10 +16,14 @@ Thank you for contributing. This agreement covers SAL, SACE and their related pr
 - **"Owner"** means Bryton Cooper, an individual, and his heirs, successors and assigns. This includes any company he later transfers the Projects or this agreement to.
 - **"You"** means the person or organization that signs this agreement.
 - **"Projects"** means:
-  - SAL: <https://github.com/sace-dev/sal>
-  - SAL Self-Host: <https://github.com/sace-dev/sal-selfhost>
+  - Spur: <https://github.com/Spur-lang/spur>
+  - Spur Bootstrap: <https://github.com/Spur-lang/spur-bootstrap>
+  - Spur Packages: <https://github.com/Spur-lang/spur-packages>
+  - Spur GFX: <https://github.com/Spur-lang/spur-gfx>
+  - Spur UI: <https://github.com/Spur-lang/spur-ui>
+  - Spur AI: <https://github.com/Spur-lang/spur-ai>
   - SACE: <https://github.com/sace-dev/sace>
-  - any other repository, public or private, that the Owner owns or controls now or later and that contains SAL, SACE or related software, or that refers to this agreement.
+  - any other repository, public or private, that the Owner owns or controls now or later and that contains Spur, SACE or related software, or that refers to this agreement.
 
   A Project stays covered if it is renamed, moved, forked by the Owner or merged into another repository.
 - **"Contribution"** means any work You submit to the Owner for a Project. It includes code, documentation, tests, proofs, models, designs, data and changes to existing work. It counts however You submit it: a pull request, commit, patch, issue, comment, message or a direct commit to a SACE server. It does not include anything You clearly mark in writing as "Not a Contribution".
